@@ -411,8 +411,8 @@ img, svg { max-width: 100%; max-height: 100%; }
       <p class="url">71next.github.io/<br>ai-acceptance-course/ask.html</p>
     </div>
     <div class="card qa-board rv d2">
-      <div class="bar-h"><h3>大家的提問</h3><span class="n" id="qaCount"></span></div>
-      <ul class="qa-list" id="qaList" data-scroll><li class="empty">還沒有問題，歡迎掃碼提問！</li></ul>
+      <div class="bar-h"><h3>大家的提問</h3><span class="n" data-qa-count></span></div>
+      <ul class="qa-list" data-qa-list data-scroll><li class="empty">還沒有問題，歡迎掃碼提問！</li></ul>
     </div>
   </div>
 </section>
@@ -848,6 +848,21 @@ img, svg { max-width: 100%; max-height: 100%; }
   </div>
 </section>
 
+<section class="slide bg-gray" data-title="即時問答（結尾）">
+  <div class="head rv" style="margin-bottom:40px"><span class="kicker">Q&amp;A</span><h2 class="title">還有問題嗎？掃碼提問</h2><p class="sub">課程中大家的提問都在這裡，我們一題一題來回答</p></div>
+  <div class="qa-wrap">
+    <div class="card qa-qr rv d1">
+      <img src="assets/qr-ask.svg" alt="現場提問頁 QR code">
+      <p class="cap">手機掃描提問</p>
+      <p class="url">71next.github.io/<br>ai-acceptance-course/ask.html</p>
+    </div>
+    <div class="card qa-board rv d2">
+      <div class="bar-h"><h3>大家的提問</h3><span class="n" data-qa-count></span></div>
+      <ul class="qa-list" data-qa-list data-scroll><li class="empty">還沒有問題，歡迎掃碼提問！</li></ul>
+    </div>
+  </div>
+</section>
+
 </main>
 </div>
 
@@ -976,28 +991,31 @@ try {
   if (f) f.fs.onSnapshot(f.fs.doc(f.db, 'config', 'slides'), (d) => setAnswer(!!d.data()?.answer), () => setAnswer(false));
 } catch (e) { console.warn('讀不到簡報解答設定', e); }
 
-// 即時問答：列出今天的提問（Firestore qa 集合，學員在 ask.html 送出）
+// 即時問答：列出今天的提問（Firestore qa 集合，學員在 ask.html 送出）；第 3 頁與最後一頁共用
 (async () => {
-  const list = document.getElementById('qaList');
-  const count = document.getElementById('qaCount');
+  const lists = [...document.querySelectorAll('[data-qa-list]')];
+  const counts = document.querySelectorAll('[data-qa-count]');
   const f = await fb();
-  if (!list || !f) return;
+  if (!lists.length || !f) return;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const seen = new Set();
   let first = true;
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const q = f.fs.query(f.fs.collection(f.db, 'qa'), f.fs.where('ts', '>=', f.fs.Timestamp.fromDate(today)), f.fs.orderBy('ts', 'asc'));
   f.fs.onSnapshot(q, (snap) => {
-    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
-    const prevTop = list.scrollTop;
-    count.textContent = snap.size ? `${snap.size} 題` : '';
-    list.innerHTML = snap.size ? snap.docs.map((d) => {
+    const fresh = new Set(first ? [] : snap.docs.map((d) => d.id).filter((id) => !seen.has(id)));
+    snap.docs.forEach((d) => seen.add(d.id));
+    const html = snap.size ? snap.docs.map((d) => {
       const r = d.data();
-      const isNew = !first && !seen.has(d.id);
-      seen.add(d.id);
-      return `<li class="${isNew ? 'new' : ''}"><div class="q">${esc(r.q)}</div><div class="who">來自 ${esc(r.name || '現場學員')}</div></li>`;
+      return `<li class="${fresh.has(d.id) ? 'new' : ''}"><div class="q">${esc(r.q)}</div><div class="who">來自 ${esc(r.name || '現場學員')}</div></li>`;
     }).join('') : '<li class="empty">還沒有問題，歡迎掃碼提問！</li>';
-    list.scrollTop = atBottom || first ? list.scrollHeight : prevTop;
+    counts.forEach((c) => { c.textContent = snap.size ? `${snap.size} 題` : ''; });
+    lists.forEach((list) => {
+      const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+      const prevTop = list.scrollTop;
+      list.innerHTML = html;
+      list.scrollTop = atBottom || first ? list.scrollHeight : prevTop;
+    });
     first = false;
   }, (e) => console.warn('讀不到即時問答', e));
 })();

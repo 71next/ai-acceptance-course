@@ -115,7 +115,7 @@ async function start() {
     const snaps = await Promise.all(['u1', 'u2', 'u3'].map((k) => f.fs.getDoc(f.fs.doc(f.db, 'refs', k))));
     snaps.forEach((s, i) => { if (s.exists()) refs[['u1', 'u2', 'u3'][i]] = s.data().md || ''; });
   } catch (e) { console.warn(e); }
-  watchSessions(); watchSlideAnswer();
+  watchSessions(); watchSlideAnswer(); watchQa();
 }
 
 function renderLogin() {
@@ -194,6 +194,41 @@ async function clearQa() {
   } catch (e) { console.error(e); toast('清空失敗：請確認 Firestore 規則已加上 qa 集合', 'err'); }
 }
 
+let qaRows = [];
+async function watchQa() {
+  const f = await fb(); if (!f) return;
+  const q = f.fs.query(f.fs.collection(f.db, 'qa'), f.fs.orderBy('ts', 'desc'));
+  f.fs.onSnapshot(q, (snap) => {
+    qaRows = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    const c = app.querySelector('#qaTabCount'); if (c) c.textContent = qaRows.length;
+    if (tab === 'qa' && app.querySelector('#qaBody')) { app.querySelector('#qaBody').outerHTML = qaTable(); bindQa(); }
+  }, (e) => console.warn('讀不到即時問答', e));
+}
+async function deleteQa(id) {
+  try { const f = await fb(); await f.fs.deleteDoc(f.fs.doc(f.db, 'qa', id)); toast('已刪除這則提問'); }
+  catch (e) { console.error(e); toast('刪除失敗', 'err'); }
+}
+const fmtDT = (ts) => { const d = ts?.toDate?.(); return d ? d.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : ''; };
+function qaTable() {
+  if (!qaRows.length) return '<div id="qaBody"><p class="muted">還沒有提問。</p></div>';
+  return `<div id="qaBody" class="table-wrap"><table><thead><tr><th style="width:120px">時間</th><th style="width:140px">暱稱</th><th>問題</th><th style="width:70px"></th></tr></thead><tbody>
+    ${qaRows.map((r) => `<tr><td style="white-space:nowrap">${esc(fmtDT(r.ts))}</td><td>${esc(r.name || '現場學員')}</td><td style="white-space:pre-wrap">${esc(r.q)}</td><td><button class="btn small ghost danger" data-qa-del="${esc(r.id)}">刪除</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function qaView() {
+  return `<div class="card">
+    <div class="row-end" style="justify-content:space-between;align-items:center;margin-bottom:12px">
+      <div><h3 style="margin:0">即時問答</h3><p class="muted tiny" style="margin:4px 0 0">所有梯次共用。學員在 ask.html 提問，新問題會即時出現；簡報 Q&amp;A 頁只顯示當天的提問。</p></div>
+      <button class="btn small danger" id="qaClearBtn">清空全部</button>
+    </div>
+    ${qaTable()}
+  </div>`;
+}
+function bindQa() {
+  const btn = app.querySelector('#qaClearBtn'); if (btn) btn.onclick = clearQa;
+  app.querySelectorAll('[data-qa-del]').forEach((b) => b.onclick = () => { if (confirm('刪除這則提問？')) deleteQa(b.dataset.qaDel); });
+}
+
 async function setReveal(code, unit, on) {
   if (on && !refs[unit].trim()) { toast('請先在「參考答案」分頁填入或匯入這個單元的參考答案', 'err'); render(); return; }
   if (CLOUD && on) {
@@ -269,7 +304,7 @@ function render() {
 
 function sessionView() {
   const s = sessions[cur];
-  const tabs = [['overview', '總覽'], ['u1', '① 拆流程'], ['u2', '② 驗證條件'], ['lab', '③ 實測'], ['u3', '④ 驗收報告'], ['refs', '參考答案']];
+  const tabs = [['overview', '總覽'], ['u1', '① 拆流程'], ['u2', '② 驗證條件'], ['lab', '③ 實測'], ['u3', '④ 驗收報告'], ['qa', '即時問答'], ['refs', '參考答案']];
   const cnt = (u) => responses.filter((r) => r.unit === u).length;
   return `
     <div class="card">
@@ -281,10 +316,9 @@ function sessionView() {
         <label class="switch"><input type="checkbox" data-open ${s.open !== false ? 'checked' : ''}><span class="tg"></span>開放作答</label>
         ${['u1', 'u2', 'u3'].map((u) => `<label class="switch"><input type="checkbox" data-reveal="${u}" ${s.reveal?.[u] ? 'checked' : ''}><span class="tg"></span>${UNITS[u]}參考答案</label>`).join('')}
         <label class="switch" title="所有梯次共用：開啟後，簡報的「講評｜解答」頁才會出現"><input type="checkbox" data-slide-answer ${slideAnswer ? 'checked' : ''}><span class="tg"></span>公布簡報解答（四個缺陷）</label>
-        <button class="btn small ghost" id="qaClearBtn" title="所有梯次共用：刪除簡報「即時問答」頁上的全部提問">清空即時問答</button>
       </div>
     </div>
-    <div class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}${['u1', 'u2', 'u3'].includes(k) ? `<span class="count">${cnt(k)}</span>` : ''}</button>`).join('')}</div>
+    <div class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}${['u1', 'u2', 'u3'].includes(k) ? `<span class="count">${cnt(k)}</span>` : k === 'qa' ? `<span class="count" id="qaTabCount">${qaRows.length}</span>` : ''}</button>`).join('')}</div>
     <div id="tabBody">${tabBody()}</div>`;
 }
 
@@ -293,13 +327,13 @@ function bindSession() {
   app.querySelector('[data-open]').onchange = (e) => patchSession(cur, { open: e.target.checked });
   app.querySelectorAll('[data-reveal]').forEach((el) => el.onchange = () => setReveal(cur, el.dataset.reveal, el.checked));
   app.querySelector('[data-slide-answer]')?.addEventListener('change', (e) => setSlideAnswer(e.target.checked));
-  app.querySelector('#qaClearBtn').onclick = clearQa;
   app.querySelector('#projBtn').onclick = () => { document.body.classList.toggle('project'); render(); };
   app.querySelector('#csvBtn').onclick = exportCsv;
   app.querySelector('#dangerBtn').onclick = () => openDanger(cur);
   app.querySelectorAll('[data-detail]').forEach((b) => b.onclick = () => showDetail(b.dataset.detail));
   if (tab === 'refs') bindRefs();
   if (tab === 'lab') bindLab();
+  if (tab === 'qa') bindQa();
 }
 
 // ---------- 實測（模擬 AI 客服助手） ----------
@@ -359,6 +393,7 @@ function tabBody() {
   if (tab === 'u3') return u3View();
   if (tab === 'refs') return refsView();
   if (tab === 'lab') return labView();
+  if (tab === 'qa') return qaView();
   return '';
 }
 
