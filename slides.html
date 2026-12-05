@@ -244,6 +244,30 @@ img, svg { max-width: 100%; max-height: 100%; }
 .deck-controls .count { font-size: 14px; font-variant-numeric: tabular-nums; padding: 0 8px; min-width: 64px; text-align: center; }
 .deck-controls .sep { width: 1px; height: 20px; background: rgba(255,255,255,.2); margin: 0 2px; }
 
+/* ---------- 提問按鈕與彈窗（每頁共用，送出到 Firestore qa 集合） ---------- */
+.ask-fab { position: fixed; right: 18px; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); z-index: 1001; appearance: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 999px; background: var(--blue); color: #fff; font: 700 15px/1 var(--font); box-shadow: 0 6px 18px rgba(47,79,219,.35); opacity: .55; transition: opacity .25s, transform .15s; }
+.ask-fab:hover, .ask-fab:focus-visible, body.show-ui .ask-fab { opacity: 1; }
+.ask-fab:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.ask-fab:active { transform: scale(.96); }
+/* 固定在右下角、提問按鈕上方 */
+.ask-dlg { margin: auto 18px calc(116px + env(safe-area-inset-bottom, 0px)) auto; border: 0; padding: 0; border-radius: 20px; width: min(480px, calc(100vw - 36px)); max-height: calc(100dvh - 140px); overflow-y: auto; font-family: var(--font); color: var(--ink); box-shadow: 0 24px 64px rgba(20,30,90,.28); }
+.ask-dlg::backdrop { background: rgba(15,23,60,.25); }
+.ask-dlg form { padding: 24px 24px 20px; display: flex; flex-direction: column; gap: 12px; }
+.ask-dlg h2 { font-size: 22px; font-weight: 900; }
+.ask-dlg .note { font-size: 14px; color: var(--muted); margin-top: -6px; }
+.ask-dlg label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.ask-dlg input, .ask-dlg textarea { font: 500 16px/1.5 var(--font); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; width: 100%; }
+.ask-dlg textarea { min-height: 120px; resize: vertical; }
+.ask-dlg input:focus, .ask-dlg textarea:focus { outline: 2px solid var(--blue); outline-offset: 0; border-color: var(--blue); }
+.ask-dlg .acts { display: flex; align-items: center; gap: 8px; }
+.ask-dlg .len { margin-right: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ask-dlg .acts button { appearance: none; border: 0; cursor: pointer; font: 700 15px/1 var(--font); padding: 11px 18px; border-radius: 999px; }
+.ask-dlg .acts .cancel { background: #EEF1F8; color: var(--ink-2); }
+.ask-dlg .acts .send { background: var(--blue); color: #fff; }
+.ask-dlg .acts button:disabled { opacity: .5; cursor: not-allowed; }
+.ask-dlg .msg { font-size: 14px; font-weight: 700; }
+.ask-dlg .msg.ok { color: #1E8E3E; } .ask-dlg .msg.err { color: var(--red); }
+
 /* ---------- 列印：每頁一張 ---------- */
 @media print {
   @page { size: 1920px 1080px; margin: 0; }
@@ -252,7 +276,7 @@ img, svg { max-width: 100%; max-height: 100%; }
   .deck-stage { position: static; transform: none !important; width: auto; height: auto; }
   .slide { position: relative; visibility: visible !important; opacity: 1 !important; break-after: page; }
   .rv { opacity: 1 !important; transform: none !important; }
-  .deck-controls, .progress { display: none !important; }
+  .deck-controls, .progress, .ask-fab, .ask-dlg { display: none !important; }
 }
 
 /* 第一單元（宏岳設備範例） */
@@ -876,6 +900,22 @@ img, svg { max-width: 100%; max-height: 100%; }
   <button id="fsBtn" title="全螢幕（F）" aria-label="全螢幕">⛶</button>
 </nav>
 
+<button type="button" class="ask-fab" id="askFab" aria-haspopup="dialog" aria-controls="askDlg">💬 提問</button>
+<dialog class="ask-dlg" id="askDlg" aria-labelledby="askTitle">
+  <form id="askForm" autocomplete="off" novalidate>
+    <h2 id="askTitle">提問</h2>
+    <p class="note">提問會顯示在課程 Q&amp;A</p>
+    <label>暱稱（可不填）<input name="name" maxlength="20" placeholder="不填會顯示「現場學員」"></label>
+    <label>你的問題<textarea name="q" required maxlength="200" placeholder="例如：AI 回答錯誤時，責任要怎麼釐清？"></textarea></label>
+    <p class="msg" id="askMsg" role="status" aria-live="polite" hidden></p>
+    <div class="acts">
+      <span class="len" id="askLen">0 / 200</span>
+      <button type="button" class="cancel" data-ask-close>關閉</button>
+      <button type="submit" class="send">送出</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 /* ============================================================
    簡報控制器：舞台縮放、鍵盤／滑鼠滾輪／觸控翻頁、網址 #頁碼、30 秒計時器
@@ -902,7 +942,9 @@ class SlidePresentation {
     fit(); addEventListener('resize', fit);
   }
   setupNav() {
+    const paused = () => !!document.querySelector('dialog[open]');
     document.addEventListener('keydown', (e) => {
+      if (paused()) return;
       if (e.target.closest('a, button, input, textarea, select, [contenteditable]') && [' ', 'Enter'].includes(e.key)) return;
       if (e.target.closest('input, textarea, select, [contenteditable]')) return;
       const k = e.key;
@@ -919,7 +961,7 @@ class SlidePresentation {
     document.getElementById('fsBtn').onclick = () => this.fullscreen();
     let lock = false;
     addEventListener('wheel', (e) => {
-      if (e.target.closest?.('[data-scroll]')) return;
+      if (paused() || e.target.closest?.('[data-scroll]')) return;
       if (lock || Math.abs(e.deltaY) < 30) return;
       lock = true; setTimeout(() => lock = false, 650);
       e.deltaY > 0 ? this.next() : this.prev();
@@ -927,6 +969,7 @@ class SlidePresentation {
     let sx = 0, sy = 0;
     addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
     addEventListener('touchend', (e) => {
+      if (paused()) return;
       const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) dx < 0 ? this.next() : this.prev();
       else { document.body.classList.add('show-ui'); clearTimeout(this.uiT); this.uiT = setTimeout(() => document.body.classList.remove('show-ui'), 2500); }
@@ -1019,6 +1062,42 @@ try {
     first = false;
   }, (e) => console.warn('讀不到即時問答', e));
 })();
+</script>
+<script type="module">
+// 每頁共用的「提問」彈窗：送出流程與 ask.html 共用 assets/qa.js
+import { submitQuestion, savedName, QA_MAX } from './assets/qa.js?v=20261205';
+const fab = document.getElementById('askFab');
+const dlg = document.getElementById('askDlg');
+const form = document.getElementById('askForm');
+const msg = document.getElementById('askMsg');
+const len = document.getElementById('askLen');
+const send = form.querySelector('.send');
+const say = (text, kind) => { msg.textContent = text; msg.className = `msg ${kind}`; msg.hidden = !text; };
+const updateLen = () => { len.textContent = `${form.q.value.length} / ${QA_MAX}`; };
+
+fab.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!form.name.value) form.name.value = savedName();
+  if (msg.classList.contains('ok')) say('', '');
+  dlg.showModal();
+  form.q.focus();
+});
+dlg.addEventListener('close', () => fab.focus()); // Esc 或關閉後，焦點回到提問按鈕
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // 點背景關閉
+form.querySelector('[data-ask-close]').addEventListener('click', () => dlg.close());
+form.q.addEventListener('input', updateLen);
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (send.disabled) return;
+  send.disabled = true; send.textContent = '送出中…';
+  try {
+    await submitQuestion({ q: form.q.value, name: form.name.value });
+    form.q.value = ''; updateLen();
+    say('已送出', 'ok');
+  } catch (ex) {
+    say(ex.message, 'err'); // 失敗時保留原文，學員可直接重試
+  } finally { send.disabled = false; send.textContent = '送出'; form.q.focus(); }
+});
 </script>
 </body>
 </html>

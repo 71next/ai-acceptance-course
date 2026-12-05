@@ -25,7 +25,7 @@
 <main class="wrap narrow">
   <div class="page-head">
     <h1>現場提問</h1>
-    <p class="muted">有任何問題都可以在這裡發問，問題會即時出現在講者的簡報上。</p>
+    <p class="muted">有任何問題都可以在這裡發問，提問會顯示在課程 Q&amp;A。</p>
   </div>
 
   <form class="card ask-form" id="askForm" autocomplete="off">
@@ -45,28 +45,38 @@
 </main>
 
 <script type="module">
-import { fb, CLOUD, LS, esc, getIdentity } from './assets/app.js';
+import { fb, CLOUD, esc } from './assets/app.js';
+import { submitQuestion, savedName, qaUid, QA_MAX } from './assets/qa.js?v=20261205';
 
-const NAME_KEY = 'aiw:qa-name';
-const COOLDOWN_MS = 10000;
 const form = document.getElementById('askForm');
 const msg = document.getElementById('msg');
 const list = document.getElementById('list');
 const len = document.getElementById('len');
-let lastSent = 0;
+const btn = form.querySelector('button');
 let myUid = null;
 
-form.name.value = LS.get(NAME_KEY, '') || getIdentity()?.name || '';
-form.q.addEventListener('input', () => { len.textContent = `${form.q.value.length} / 200`; });
+form.name.value = savedName();
+form.q.addEventListener('input', () => { len.textContent = `${form.q.value.length} / ${QA_MAX}`; });
 
 const say = (text, kind) => { msg.textContent = text; msg.className = `ask-msg ${kind}`; msg.hidden = false; };
 
-async function start() {
-  if (!CLOUD) { list.innerHTML = '<li class="muted">尚未設定 Firebase，無法提問。</li>'; form.querySelector('button').disabled = true; return; }
-  const f = await fb();
-  await f.auth.authStateReady();
-  myUid = (f.auth.currentUser || (await f.au.signInAnonymously(f.auth)).user).uid;
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    await submitQuestion({ q: form.q.value, name: form.name.value });
+    form.q.value = ''; len.textContent = `0 / ${QA_MAX}`;
+    say('已送出，問題會出現在講者的簡報上。', 'ok');
+  } catch (ex) {
+    say(ex.message, 'err'); // 失敗時保留原文，學員可直接重試
+  } finally { btn.disabled = false; }
+});
 
+async function start() {
+  if (!CLOUD) { list.innerHTML = '<li class="muted">尚未設定 Firebase，無法提問。</li>'; btn.disabled = true; return; }
+  const f = await fb();
+  myUid = await qaUid();
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const q = f.fs.query(f.fs.collection(f.db, 'qa'), f.fs.where('ts', '>=', f.fs.Timestamp.fromDate(today)), f.fs.orderBy('ts', 'asc'));
   f.fs.onSnapshot(q, (snap) => {
@@ -76,26 +86,6 @@ async function start() {
       ? rows.slice().reverse().map((r) => `<li class="${r.uid === myUid ? 'mine' : ''}"><div class="q">${esc(r.q)}</div><div class="who">來自 ${esc(r.name || '現場學員')}${r.uid === myUid ? '（我）' : ''}</div></li>`).join('')
       : '<li class="muted">還沒有人提問，你可以當第一個！</li>';
   }, (e) => { console.error(e); list.innerHTML = '<li class="muted">讀不到提問清單，請重新整理。</li>'; });
-
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const text = form.q.value.trim();
-    const name = form.name.value.trim();
-    if (!text) return;
-    const wait = COOLDOWN_MS - (Date.now() - lastSent);
-    if (wait > 0) { say(`請等 ${Math.ceil(wait / 1000)} 秒再送出下一題。`, 'err'); return; }
-    const btn = form.querySelector('button');
-    btn.disabled = true;
-    try {
-      await f.fs.addDoc(f.fs.collection(f.db, 'qa'), { q: text, name, uid: myUid, ts: f.fs.serverTimestamp() });
-      lastSent = Date.now();
-      LS.set(NAME_KEY, name);
-      form.q.value = ''; len.textContent = '0 / 200';
-      say('已送出，問題會出現在講者的簡報上。', 'ok');
-    } catch (ex) {
-      console.error(ex); say('送出失敗，請稍後再試。', 'err');
-    } finally { btn.disabled = false; }
-  });
 }
 start().catch((e) => { console.error(e); list.innerHTML = '<li class="muted">連線失敗，請重新整理。</li>'; });
 </script>
