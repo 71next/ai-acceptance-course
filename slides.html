@@ -258,6 +258,25 @@ img, svg { max-width: 100%; max-height: 100%; }
 /* 第一單元（宏岳設備範例） */
 .hotel { display: inline-flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 700; color: var(--teal); background: color-mix(in srgb, var(--teal) 10%, #fff); padding: 6px 18px; border-radius: 999px; }
 .gap-rows { display: grid; gap: 26px; }
+
+/* 即時問答（Firestore qa 集合，學員從 ask.html 提問） */
+.qa-wrap { display: grid; grid-template-columns: 560px 1fr; gap: 48px; align-items: stretch; }
+.qa-qr { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.qa-qr img { width: 420px; height: 420px; border-radius: 20px; }
+.qa-qr .cap { font-size: 34px; font-weight: 800; margin-top: 26px; }
+.qa-qr .url { font-size: 22px; line-height: 1.5; color: var(--muted); margin-top: 10px; }
+.qa-board { display: flex; flex-direction: column; min-height: 0; }
+.qa-board .bar-h { display: flex; align-items: baseline; gap: 16px; margin-bottom: 22px; }
+.qa-board .bar-h h3 { margin: 0; }
+.qa-board .bar-h .n { font-size: 28px; font-weight: 800; color: var(--blue); }
+.qa-list { list-style: none; height: 560px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding-right: 10px; overscroll-behavior: contain; }
+.qa-list li { background: #F4F7FE; border-radius: 20px; padding: 22px 28px; border-left: 8px solid var(--blue); }
+.qa-list li.new { animation: qaIn .6s var(--ease); }
+.qa-list .q { font-size: 30px; line-height: 1.5; color: var(--ink); font-weight: 600; word-break: break-word; }
+.qa-list .who { font-size: 22px; color: var(--muted); margin-top: 8px; }
+.qa-list .empty { background: none; border: 0; font-size: 30px; color: var(--muted); text-align: center; margin: auto; }
+@keyframes qaIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@media print { .qa-list { height: auto; overflow: visible; } }
 .gap1 { display: grid; gap: 36px; }
 .gap1 .lb { display: block; font-size: 24px; font-weight: 800; letter-spacing: .04em; color: var(--muted); margin-bottom: 14px; }
 .gap1 .q { background: #FFF6F5; border-radius: 28px; padding: 40px 48px; font-size: 46px; font-weight: 800; line-height: 1.4; color: var(--ink); border-left: 12px solid var(--red); }
@@ -379,6 +398,21 @@ img, svg { max-width: 100%; max-height: 100%; }
         <span class="tag">目前服務領域</span>
         <p style="font-size:29px;line-height:1.8">生技產業 ｜ 水泥產業 ｜ 永豐餘紙業 ｜ 美妝產業 ｜ 政府食藥署 ｜ 教育產業 ｜ 能源產業</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide bg-gray" data-title="即時問答">
+  <div class="head rv" style="margin-bottom:40px"><span class="kicker">Q&amp;A</span><h2 class="title">有問題，隨時掃碼提問</h2><p class="sub">課程中任何時候都可以發問，問題會即時出現在這一頁</p></div>
+  <div class="qa-wrap">
+    <div class="card qa-qr rv d1">
+      <img src="assets/qr-ask.svg" alt="現場提問頁 QR code">
+      <p class="cap">手機掃描提問</p>
+      <p class="url">71next.github.io/<br>ai-acceptance-course/ask.html</p>
+    </div>
+    <div class="card qa-board rv d2">
+      <div class="bar-h"><h3>大家的提問</h3><span class="n" id="qaCount"></span></div>
+      <ul class="qa-list" id="qaList" data-scroll><li class="empty">還沒有問題，歡迎掃碼提問！</li></ul>
     </div>
   </div>
 </section>
@@ -857,6 +891,8 @@ class SlidePresentation {
       if (e.target.closest('a, button, input, textarea, select, [contenteditable]') && [' ', 'Enter'].includes(e.key)) return;
       if (e.target.closest('input, textarea, select, [contenteditable]')) return;
       const k = e.key;
+      const scroller = this.slides[this.current]?.querySelector('[data-scroll]');
+      if (scroller && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); scroller.scrollBy({ top: k === 'ArrowDown' ? 160 : -160, behavior: 'smooth' }); return; }
       if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k)) { e.preventDefault(); this.next(); }
       else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); this.prev(); }
       else if (k === 'Home') this.show(0);
@@ -868,6 +904,7 @@ class SlidePresentation {
     document.getElementById('fsBtn').onclick = () => this.fullscreen();
     let lock = false;
     addEventListener('wheel', (e) => {
+      if (e.target.closest?.('[data-scroll]')) return;
       if (lock || Math.abs(e.deltaY) < 30) return;
       lock = true; setTimeout(() => lock = false, 650);
       e.deltaY > 0 ? this.next() : this.prev();
@@ -938,6 +975,32 @@ try {
   const f = await fb();
   if (f) f.fs.onSnapshot(f.fs.doc(f.db, 'config', 'slides'), (d) => setAnswer(!!d.data()?.answer), () => setAnswer(false));
 } catch (e) { console.warn('讀不到簡報解答設定', e); }
+
+// 即時問答：列出今天的提問（Firestore qa 集合，學員在 ask.html 送出）
+(async () => {
+  const list = document.getElementById('qaList');
+  const count = document.getElementById('qaCount');
+  const f = await fb();
+  if (!list || !f) return;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const seen = new Set();
+  let first = true;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const q = f.fs.query(f.fs.collection(f.db, 'qa'), f.fs.where('ts', '>=', f.fs.Timestamp.fromDate(today)), f.fs.orderBy('ts', 'asc'));
+  f.fs.onSnapshot(q, (snap) => {
+    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+    const prevTop = list.scrollTop;
+    count.textContent = snap.size ? `${snap.size} 題` : '';
+    list.innerHTML = snap.size ? snap.docs.map((d) => {
+      const r = d.data();
+      const isNew = !first && !seen.has(d.id);
+      seen.add(d.id);
+      return `<li class="${isNew ? 'new' : ''}"><div class="q">${esc(r.q)}</div><div class="who">來自 ${esc(r.name || '現場學員')}</div></li>`;
+    }).join('') : '<li class="empty">還沒有問題，歡迎掃碼提問！</li>';
+    list.scrollTop = atBottom || first ? list.scrollHeight : prevTop;
+    first = false;
+  }, (e) => console.warn('讀不到即時問答', e));
+})();
 </script>
 </body>
 </html>

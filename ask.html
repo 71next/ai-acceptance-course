@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>現場提問｜AI 應用驗收評估</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css?v=20261126e">
+<style>
+  .ask-form textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; font-size: 16px; }
+  .ask-form .row-end { align-items: center; }
+  .ask-form .len { margin-right: auto; font-size: 13px; }
+  .ask-msg { margin: 10px 0 0; font-size: 14px; }
+  .ask-msg.ok { color: #1E8E3E; } .ask-msg.err { color: var(--red); }
+  .qa-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .qa-list li { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #fff; }
+  .qa-list li.mine { border-color: var(--blue); }
+  .qa-list .q { font-size: 15px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .qa-list .who { font-size: 12px; color: var(--muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+<main class="wrap narrow">
+  <div class="page-head">
+    <h1>現場提問</h1>
+    <p class="muted">有任何問題都可以在這裡發問，問題會即時出現在講者的簡報上。</p>
+  </div>
+
+  <form class="card ask-form" id="askForm" autocomplete="off">
+    <label class="field"><span>暱稱（可不填）</span><input name="name" maxlength="20" placeholder="不填會顯示「現場學員」"></label>
+    <label class="field"><span>你的問題</span><textarea name="q" required maxlength="200" placeholder="例如：AI 回答錯誤時，責任要怎麼釐清？"></textarea></label>
+    <div class="row-end">
+      <span class="len muted" id="len">0 / 200</span>
+      <button class="btn primary" type="submit">送出問題</button>
+    </div>
+    <p class="ask-msg" id="msg" hidden></p>
+  </form>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:18px">今天的提問 <span class="muted" id="cnt"></span></h2>
+    <ul class="qa-list" id="list"><li class="muted">讀取中…</li></ul>
+  </div>
+</main>
+
+<script type="module">
+import { fb, CLOUD, LS, esc, getIdentity } from './assets/app.js';
+
+const NAME_KEY = 'aiw:qa-name';
+const COOLDOWN_MS = 10000;
+const form = document.getElementById('askForm');
+const msg = document.getElementById('msg');
+const list = document.getElementById('list');
+const len = document.getElementById('len');
+let lastSent = 0;
+let myUid = null;
+
+form.name.value = LS.get(NAME_KEY, '') || getIdentity()?.name || '';
+form.q.addEventListener('input', () => { len.textContent = `${form.q.value.length} / 200`; });
+
+const say = (text, kind) => { msg.textContent = text; msg.className = `ask-msg ${kind}`; msg.hidden = false; };
+
+async function start() {
+  if (!CLOUD) { list.innerHTML = '<li class="muted">尚未設定 Firebase，無法提問。</li>'; form.querySelector('button').disabled = true; return; }
+  const f = await fb();
+  await f.auth.authStateReady();
+  myUid = (f.auth.currentUser || (await f.au.signInAnonymously(f.auth)).user).uid;
+
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const q = f.fs.query(f.fs.collection(f.db, 'qa'), f.fs.where('ts', '>=', f.fs.Timestamp.fromDate(today)), f.fs.orderBy('ts', 'asc'));
+  f.fs.onSnapshot(q, (snap) => {
+    const rows = snap.docs.map((d) => d.data({ serverTimestamps: 'estimate' }));
+    document.getElementById('cnt').textContent = rows.length ? `（${rows.length}）` : '';
+    list.innerHTML = rows.length
+      ? rows.slice().reverse().map((r) => `<li class="${r.uid === myUid ? 'mine' : ''}"><div class="q">${esc(r.q)}</div><div class="who">來自 ${esc(r.name || '現場學員')}${r.uid === myUid ? '（我）' : ''}</div></li>`).join('')
+      : '<li class="muted">還沒有人提問，你可以當第一個！</li>';
+  }, (e) => { console.error(e); list.innerHTML = '<li class="muted">讀不到提問清單，請重新整理。</li>'; });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = form.q.value.trim();
+    const name = form.name.value.trim();
+    if (!text) return;
+    const wait = COOLDOWN_MS - (Date.now() - lastSent);
+    if (wait > 0) { say(`請等 ${Math.ceil(wait / 1000)} 秒再送出下一題。`, 'err'); return; }
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    try {
+      await f.fs.addDoc(f.fs.collection(f.db, 'qa'), { q: text, name, uid: myUid, ts: f.fs.serverTimestamp() });
+      lastSent = Date.now();
+      LS.set(NAME_KEY, name);
+      form.q.value = ''; len.textContent = '0 / 200';
+      say('已送出，問題會出現在講者的簡報上。', 'ok');
+    } catch (ex) {
+      console.error(ex); say('送出失敗，請稍後再試。', 'err');
+    } finally { btn.disabled = false; }
+  });
+}
+start().catch((e) => { console.error(e); list.innerHTML = '<li class="muted">連線失敗，請重新整理。</li>'; });
+</script>
+</body>
+</html>

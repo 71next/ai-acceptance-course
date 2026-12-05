@@ -178,6 +178,22 @@ async function setSlideAnswer(on) {
   } catch (e) { console.error(e); toast('切換失敗：請確認 Firestore 規則已加上 config 集合', 'err'); render(); }
 }
 
+// 簡報「即時問答」頁的提問（Firestore qa 集合，所有梯次共用）
+async function clearQa() {
+  if (!CLOUD) { toast('本機模式沒有即時問答', 'err'); return; }
+  if (!confirm('確定要刪除即時問答的全部提問？刪除後無法復原。')) return;
+  try {
+    const f = await fb();
+    const snap = await f.fs.getDocs(f.fs.collection(f.db, 'qa'));
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const b = f.fs.writeBatch(f.db);
+      snap.docs.slice(i, i + 450).forEach((d) => b.delete(d.ref));
+      await b.commit();
+    }
+    toast(`已清空即時問答（${snap.size} 題）`);
+  } catch (e) { console.error(e); toast('清空失敗：請確認 Firestore 規則已加上 qa 集合', 'err'); }
+}
+
 async function setReveal(code, unit, on) {
   if (on && !refs[unit].trim()) { toast('請先在「參考答案」分頁填入或匯入這個單元的參考答案', 'err'); render(); return; }
   if (CLOUD && on) {
@@ -265,6 +281,7 @@ function sessionView() {
         <label class="switch"><input type="checkbox" data-open ${s.open !== false ? 'checked' : ''}><span class="tg"></span>開放作答</label>
         ${['u1', 'u2', 'u3'].map((u) => `<label class="switch"><input type="checkbox" data-reveal="${u}" ${s.reveal?.[u] ? 'checked' : ''}><span class="tg"></span>${UNITS[u]}參考答案</label>`).join('')}
         <label class="switch" title="所有梯次共用：開啟後，簡報的「講評｜解答」頁才會出現"><input type="checkbox" data-slide-answer ${slideAnswer ? 'checked' : ''}><span class="tg"></span>公布簡報解答（四個缺陷）</label>
+        <button class="btn small ghost" id="qaClearBtn" title="所有梯次共用：刪除簡報「即時問答」頁上的全部提問">清空即時問答</button>
       </div>
     </div>
     <div class="tabs">${tabs.map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}${['u1', 'u2', 'u3'].includes(k) ? `<span class="count">${cnt(k)}</span>` : ''}</button>`).join('')}</div>
@@ -276,6 +293,7 @@ function bindSession() {
   app.querySelector('[data-open]').onchange = (e) => patchSession(cur, { open: e.target.checked });
   app.querySelectorAll('[data-reveal]').forEach((el) => el.onchange = () => setReveal(cur, el.dataset.reveal, el.checked));
   app.querySelector('[data-slide-answer]')?.addEventListener('change', (e) => setSlideAnswer(e.target.checked));
+  app.querySelector('#qaClearBtn').onclick = clearQa;
   app.querySelector('#projBtn').onclick = () => { document.body.classList.toggle('project'); render(); };
   app.querySelector('#csvBtn').onclick = exportCsv;
   app.querySelector('#dangerBtn').onclick = () => openDanger(cur);
